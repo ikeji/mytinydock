@@ -1328,6 +1328,7 @@ class Dock(Gtk.Window):
 
         self.connect("destroy", Gtk.main_quit)
         self.connect("button-press-event", self.on_button)
+        self.connect("realize", self.on_realize)
         self.connect("map-event", self.on_map)
 
         GLib.timeout_add(UPDATE_MS, self.on_tick)
@@ -1389,9 +1390,12 @@ class Dock(Gtk.Window):
         monitor.draw(cr, w, h)
 
     # ---- 配置と領域予約 ----
-    def on_map(self, *_):
+    def _place_and_reserve(self):
         geo = target_monitor().get_geometry()
+        req = self.get_preferred_size()[1]
         win_w, win_h = self.get_size()
+        if req.width > 0 and req.height > 0:
+            win_w, win_h = req.width, req.height
 
         x = geo.x if EDGE == "left" else geo.x + geo.width - win_w
         if ALIGN == "top":
@@ -1404,6 +1408,14 @@ class Dock(Gtk.Window):
 
         if RESERVE_SPACE:
             self.set_strut(geo, y, y + win_h, win_w)
+
+    def on_realize(self, *_):
+        # xmonad の manageDocks は MapRequest 時点で _NET_WM_STRUT(_PARTIAL) を
+        # 見るので、マップされる前 (realize 時) に位置と strut をセットしておく
+        self._place_and_reserve()
+
+    def on_map(self, *_):
+        self._place_and_reserve()
         if KEEP_BELOW:
             # xmonad は dock を管理外にしてスタッキングを変更しないため、
             # ヒントだけでなく実際に XLowerWindow で最背面へ下げておく
@@ -1419,6 +1431,8 @@ class Dock(Gtk.Window):
             xid = self.get_window().get_xid()
         except AttributeError:
             return  # X11 バックエンドでない (Wayland など)
+        # realize 直後は XCreateWindow がまだ X サーバへ送られていないことがある
+        Gdk.Display.get_default().sync()
         # [left, right, top, bottom, l_y0, l_y1, r_y0, r_y1, t_x0, t_x1, b_x0, b_x1]
         part = [0] * 12
         root_w, _ = screen_extent()
